@@ -1,0 +1,6 @@
+# 本地/临时产物
+*.disabled
+*.log
+*.orig
+/build/
+.DS_Store

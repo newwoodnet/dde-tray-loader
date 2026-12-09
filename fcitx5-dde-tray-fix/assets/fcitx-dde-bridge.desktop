@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fcitx5 DDE Tray Bridge
+Name[zh_CN]=fcitx5 托盘兼容桥
+Exec=python3 /home/aten/.local/bin/fcitx-dde-bridge.py --daemon
+Icon=fcitx
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel
+X-systemd-skip=true

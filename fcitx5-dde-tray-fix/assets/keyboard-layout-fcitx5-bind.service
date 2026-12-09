@@ -1,0 +1,16 @@
+[Unit]
+Description=Bind-mount patched dde-tray-loader keyboard-layout plugin (fcitx5 support)
+Documentation=file:///opt/dde-tray-fix/README.txt
+DefaultDependencies=no
+After=local-fs.target
+Before=graphical.target
+ConditionPathExists=/opt/dde-tray-fix/libkeyboard-layout.so
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/bin/mountpoint -q /usr/lib/dde-dock/plugins/system-trays/libkeyboard-layout.so || /bin/mount --bind /opt/dde-tray-fix/libkeyboard-layout.so /usr/lib/dde-dock/plugins/system-trays/libkeyboard-layout.so'
+ExecStop=/bin/sh -c '/usr/bin/mountpoint -q /usr/lib/dde-dock/plugins/system-trays/libkeyboard-layout.so && /bin/umount /usr/lib/dde-dock/plugins/system-trays/libkeyboard-layout.so || true'
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,10 @@
 
 dde-tray-loader项目提供一套任务栏的托盘插件以及加载插件的工具。
 
+> **fcitx5 说明**：本 `master` 分支的 `keyboard-layout` 托盘插件已原生对接 fcitx5
+> （`org.fcitx.Fcitx5` / `org.fcitx.Fcitx.Controller1`），不再需要 fcitx4 兼容桥就能显示输入法图标。
+> 安装/修复脚本与完整排错手册见 [`fcitx5-dde-tray-fix/`](fcitx5-dde-tray-fix/README.md)。
+
 ## 依赖
 
 查看 `debian/control` 文件来了解此项目的构建与运行时依赖，或者使用 `cmake` 检查缺失的必要组件。

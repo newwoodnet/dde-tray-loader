@@ -2,6 +2,11 @@
 
 The `dde-tray-loader` project provides a set of tray plugins that integrated into task bar and the tool loader which can load the plugins.
 
+> **fcitx5 note**: the `keyboard-layout` tray plugin on this `master` branch talks to fcitx5 natively
+> (`org.fcitx.Fcitx5` / `org.fcitx.Fcitx.Controller1`), so the input-method icon works without any
+> fcitx4 compatibility bridge. Install / repair scripts and the full write-up live in
+> [`fcitx5-dde-tray-fix/`](fcitx5-dde-tray-fix/README.md) (Chinese).
+
 ## Dependencies
 
 Check `debian/control` for build-time and runtime dependencies, or use `cmake` to check the missing required dependencies.

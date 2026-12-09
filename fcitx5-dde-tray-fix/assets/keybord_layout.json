@@ -1,0 +1,10 @@
+{
+    "data": {
+        "text": {
+            "dbus_service": "org.deepin.dde.Keyboard1",
+            "dbus_path": "/org/deepin/dde/Keyboard1",
+            "dbus_interface": "org.deepin.dde.Keyboard1",
+            "dbus_properties": "layout"
+        }
+    }
+}
