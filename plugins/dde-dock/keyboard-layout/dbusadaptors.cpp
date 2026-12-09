@@ -24,6 +24,14 @@ const QString KDB_LAYOUT_DCC_NAME = "keyboardLayout";
 // get fcitx status and data
 const QString FCITX_ADDRESSS = "org.fcitx.Fcitx";
 
+// fcitx5 控制器（与 fcitx4 协议完全不同：一切都是 method，没有 property）
+const QString FCITX5_ADDRESSS = "org.fcitx.Fcitx5";
+const QString FCITX5_CONTROLLER_PATH = "/controller";
+const QString FCITX5_CONTROLLER_IFACE = "org.fcitx.Fcitx.Controller1";
+
+// fcitx5 的键盘输入法以 keyboard- 开头（fcitx4 时代是 fcitx-keyboard-）
+const QString FCITX5_KEYBOARD_PREFIX = "keyboard-";
+
 Q_LOGGING_CATEGORY(KEYBOARD_LAYOUT, "org.deepin.dde.dock.keyboardLayout")
 
 DBusAdaptors::DBusAdaptors(QObject *parent)
@@ -33,7 +41,11 @@ DBusAdaptors::DBusAdaptors(QObject *parent)
                               QDBusConnection::sessionBus(), this)),
     m_fcitxRunning(false),
     m_inputmethod(nullptr),
-    m_menu(new QMenu())
+    m_menu(new QMenu()),
+    m_fcitx5Running(false),
+    m_fcitx5Controller(nullptr),
+    m_fcitx5Watcher(nullptr),
+    m_fcitx5Timer(nullptr)
 {
     m_keyboard->setSync(false);
 
@@ -49,6 +61,7 @@ DBusAdaptors::DBusAdaptors(QObject *parent)
     // deepin show fcitx lang code,while fcitx is running
     if (Dtk::Core::DSysInfo::isCommunityEdition()) {
         initFcitxWatcher();
+        initFcitx5Watcher();
     }
 
 }
@@ -95,7 +108,7 @@ void DBusAdaptors::onClicked(int button, int x, int y)
 
     Q_UNUSED(button);
 
-    if (m_menu && m_userLayoutList.size() >= 2 && !m_fcitxRunning) {
+    if (m_menu && m_userLayoutList.size() >= 2 && !anyFcitxRunning()) {
         m_menu->exec(QPoint(x, y));
     }
 }
@@ -334,7 +347,7 @@ void DBusAdaptors::setKeyboardLayoutGsettings()
 
 bool DBusAdaptors::isFcitxRunning() const
 {
-    return m_fcitxRunning;
+    return anyFcitxRunning();
 }
 
 void DBusAdaptors::initFcitxWatcher()
@@ -359,3 +372,162 @@ void DBusAdaptors::initFcitxWatcher()
     setKeyboardLayoutGsettings();
 }
 
+
+// ---------------- fcitx5 支持（本补丁新增） ----------------
+// fcitx5 不提供 fcitx4 的 org.fcitx.Fcitx 接口，托盘插件原本永远认为"没有输入法"。
+// 这里直接监听 org.fcitx.Fcitx5 的 Controller1：轮询 CurrentInputMethod()，
+// 把输入法 uniqueName 换算成 DDE 的键盘布局名（us; / cn; ...），
+// 从而让任务栏中英文字指示在没有兼容桥接的情况下也能正常显示。
+
+QString DBusAdaptors::uniqueNameToLayout(const QString &uniqueName)
+{
+    // keyboard-us         -> us;
+    // keyboard-am-phonetic-alt -> am;phonetic-alt
+    QString layout = uniqueName.mid(FCITX5_KEYBOARD_PREFIX.size());
+    const int splitLoc = layout.indexOf('-');
+    if (splitLoc > 0) {
+        layout.replace(splitLoc, 1, ';');
+    } else {
+        layout.append(';');
+    }
+    return layout;
+}
+
+void DBusAdaptors::initFcitx5Watcher()
+{
+    qCDebug(KEYBOARD_LAYOUT) << "Init fcitx5 status watcher";
+    if (m_fcitx5Watcher)
+        return;
+
+    m_fcitx5Watcher = new QDBusServiceWatcher(this);
+    m_fcitx5Watcher->setConnection(QDBusConnection::sessionBus());
+    m_fcitx5Watcher->setWatchMode(QDBusServiceWatcher::WatchForOwnerChange);
+    m_fcitx5Watcher->addWatchedService(FCITX5_ADDRESSS);
+    connect(m_fcitx5Watcher, &QDBusServiceWatcher::serviceRegistered,
+            this, &DBusAdaptors::onFcitx5Connected);
+    connect(m_fcitx5Watcher, &QDBusServiceWatcher::serviceUnregistered,
+            this, &DBusAdaptors::onFcitx5Disconnected);
+
+    QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
+    if (bus && bus->isServiceRegistered(FCITX5_ADDRESSS)) {
+        onFcitx5Connected(QString());
+    }
+}
+
+void DBusAdaptors::onFcitx5Connected(const QString &service)
+{
+    Q_UNUSED(service)
+    if (m_fcitx5Controller)
+        return;
+
+    m_fcitx5Controller = new QDBusInterface(FCITX5_ADDRESSS,
+                                            FCITX5_CONTROLLER_PATH,
+                                            FCITX5_CONTROLLER_IFACE,
+                                            QDBusConnection::sessionBus(),
+                                            this);
+    if (!m_fcitx5Controller->isValid()) {
+        qCWarning(KEYBOARD_LAYOUT) << "Invalid fcitx5 controller:"
+                                   << m_fcitx5Controller->lastError().message();
+        delete m_fcitx5Controller;
+        m_fcitx5Controller = nullptr;
+        return;
+    }
+
+    if (!m_fcitx5Timer) {
+        m_fcitx5Timer = new QTimer(this);
+        m_fcitx5Timer->setInterval(1000);
+        connect(m_fcitx5Timer, &QTimer::timeout, this, &DBusAdaptors::pollFcitx5);
+    }
+    m_fcitx5Timer->start();
+
+    m_fcitx5Running = true;
+    setKeyboardLayoutGsettings();
+    pollFcitx5();
+    Q_EMIT fcitxStatusChanged(isFcitxRunning());
+}
+
+void DBusAdaptors::onFcitx5Disconnected(const QString &service)
+{
+    Q_UNUSED(service)
+    if (!m_fcitx5Controller)
+        return;
+
+    if (m_fcitx5Timer)
+        m_fcitx5Timer->stop();
+    delete m_fcitx5Controller;
+    m_fcitx5Controller = nullptr;
+
+    m_fcitx5Running = false;
+    m_fcitx5IM.clear();
+    setKeyboardLayoutGsettings();
+    Q_EMIT fcitxStatusChanged(isFcitxRunning());
+}
+
+void DBusAdaptors::pollFcitx5()
+{
+    if (!m_fcitx5Controller)
+        return;
+
+    // fcitx4 兼容接口同时存在时以 fcitx4 为准，避免两路数据互相覆盖
+    if (m_fcitxRunning)
+        return;
+
+    const QDBusMessage reply = m_fcitx5Controller->call(QStringLiteral("CurrentInputMethod"));
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return;
+
+    const QString currentIM = reply.arguments().first().toString();
+    if (currentIM.isEmpty() || currentIM == m_fcitx5IM)
+        return;
+
+    m_fcitx5IM = currentIM;
+    applyFcitx5Layout(currentIM);
+}
+
+void DBusAdaptors::applyFcitx5Layout(const QString &uniqueName)
+{
+    if (uniqueName.startsWith(FCITX5_KEYBOARD_PREFIX)) {
+        m_keyboard->setCurrentLayout(uniqueNameToLayout(uniqueName));
+        return;
+    }
+
+    // 拼音、萍萍拼音这类输入法 uniqueName 里没有布局信息，只能按 langCode 显示
+    QString langCode = fcitx5LangCode(uniqueName);
+    if (langCode.isEmpty())
+        return;
+    if (0 == QString::compare("zh_CN", langCode))
+        langCode = "cn";
+    m_keyboard->setCurrentLayout(langCode + ';');
+}
+
+QString DBusAdaptors::fcitx5LangCode(const QString &uniqueName)
+{
+    if (!m_fcitx5Controller)
+        return {};
+
+    const QDBusMessage reply = m_fcitx5Controller->call(QStringLiteral("AvailableInputMethods"));
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return {};
+
+    // fcitx5: a(ssssssb) = uniqueName, name, nativeName, icon, label, langCode, configurable
+    QString found;
+    const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        arg.beginStructure();
+        QString unique;
+        QString name;
+        QString nativeName;
+        QString icon;
+        QString label;
+        QString langCode;
+        bool configurable = false;
+        arg >> unique >> name >> nativeName >> icon >> label >> langCode >> configurable;
+        arg.endStructure();
+        if (unique == uniqueName)
+            found = langCode;
+    }
+    arg.endArray();
+
+    return found;
+}

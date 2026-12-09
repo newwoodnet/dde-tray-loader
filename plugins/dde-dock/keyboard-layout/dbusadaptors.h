@@ -8,6 +8,7 @@
 #include "fcitxinterface.h"
 
 #include <QMenu>
+#include <QTimer>
 #include <QtDBus/QtDBus>
 
 #include "inputdevice1keyboardinterface.h"
@@ -38,6 +39,9 @@ public:
     void setLayout(const QString &str);
     bool isFcitxRunning() const;
 
+    // 兼容 fcitx5：fcitx4 或 fcitx5 任一在运行都算"输入法在运行"
+    bool anyFcitxRunning() const { return m_fcitxRunning || m_fcitx5Running; }
+
     Keyboard *getCurrentKeyboard();
 
 public slots:
@@ -60,11 +64,19 @@ private slots:
     void onFcitxConnected(const QString &service);
     void onFcitxDisconnected(const QString &service);
     void onPropertyChanged(QString name, QVariantMap map, QStringList list);
+    // fcitx5（org.fcitx.Fcitx5，无 fcitx4 兼容接口）
+    void onFcitx5Connected(const QString &service);
+    void onFcitx5Disconnected(const QString &service);
+    void pollFcitx5();
 
 private:
     QString duplicateCheck(const QString &kb);
     void setKeyboardLayoutGsettings();
     void initFcitxWatcher();
+    void initFcitx5Watcher();
+    void applyFcitx5Layout(const QString &uniqueName);
+    QString fcitx5LangCode(const QString &uniqueName);
+    static QString uniqueNameToLayout(const QString &uniqueName);
 
 private:
     Keyboard *m_keyboard;
@@ -73,6 +85,13 @@ private:
     QDBusServiceWatcher *m_fcitxWatcher;
     QMenu *m_menu;
     QAction *m_addLayoutAction;
+
+    // fcitx5 支持
+    bool m_fcitx5Running;
+    QDBusInterface *m_fcitx5Controller;
+    QDBusServiceWatcher *m_fcitx5Watcher;
+    QTimer *m_fcitx5Timer;
+    QString m_fcitx5IM;
 
     QString m_currentLayoutRaw;
     QString m_currentLayout;
